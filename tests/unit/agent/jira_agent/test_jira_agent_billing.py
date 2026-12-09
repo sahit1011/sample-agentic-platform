@@ -194,3 +194,53 @@ class TestToolAssembly:
             names = [tool.tool_name for tool in agent._enter_tool_clients(stack)]
 
         assert names == ["get_invoice"]
+
+
+# Nothing listens on port 1 of the loopback interface: a connection there is refused at once.
+UNREACHABLE_BILLING_MCP_URL = "http://127.0.0.1:1/mcp"
+
+
+class TestBillingServerIsOptional:
+    """Billing is one more tool server for the agent: when it cannot be reached, a request still
+    gets the knowledge base tools, and the next request tries billing again."""
+
+    @staticmethod
+    def _agent_with_kb_stand_in(monkeypatch, billing_mcp_url, signed_in, token_minter) -> StrandsJiraAgent:
+        monkeypatch.setenv("BILLING_MCP_URL", billing_mcp_url)
+        agent = StrandsJiraAgent()
+        # Stand-in for the KB client (a stdio subprocess needing AWS): a client of the billing server.
+        signed_in(token_minter.mint(sub=CUSTOMER_A))
+        agent.mcp_client = agent._billing_mcp_client()
+        return agent
+
+    def test_unreachable_billing_server_leaves_the_existing_tools(self, monkeypatch, billing_mcp_url, signed_in,
+                                                                 token_minter):
+        agent = self._agent_with_kb_stand_in(monkeypatch, billing_mcp_url, signed_in, token_minter)
+        agent.billing_mcp_url = UNREACHABLE_BILLING_MCP_URL
+
+        with ExitStack() as stack:
+            names = [tool.tool_name for tool in agent._enter_tool_clients(stack)]
+
+        assert names == ["get_invoice"]
+
+    def test_next_request_gets_billing_once_the_server_is_back(self, monkeypatch, billing_mcp_url, signed_in,
+                                                              token_minter):
+        agent = self._agent_with_kb_stand_in(monkeypatch, billing_mcp_url, signed_in, token_minter)
+        agent.billing_mcp_url = UNREACHABLE_BILLING_MCP_URL
+        with ExitStack() as stack:
+            agent._enter_tool_clients(stack)
+
+        agent.billing_mcp_url = billing_mcp_url
+        with ExitStack() as stack:
+            names = [tool.tool_name for tool in agent._enter_tool_clients(stack)]
+
+        assert names == ["get_invoice", "get_invoice"]
+
+    def test_a_failing_knowledge_base_client_still_fails_the_request(self, monkeypatch, billing_mcp_url, signed_in,
+                                                                    token_minter):
+        agent = self._agent_with_kb_stand_in(monkeypatch, billing_mcp_url, signed_in, token_minter)
+        agent.billing_mcp_url = UNREACHABLE_BILLING_MCP_URL
+        agent.mcp_client = agent._billing_mcp_client()
+
+        with pytest.raises(MCPClientInitializationError), ExitStack() as stack:
+            agent._enter_tool_clients(stack)
