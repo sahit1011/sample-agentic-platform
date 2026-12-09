@@ -1,0 +1,66 @@
+# Values for billing-mcp-server using mcp-server chart
+namespace: "default"
+
+replicaCount: 1
+
+image:
+  repository: "agentic-platform-billing-mcp-server"
+  tag: latest
+  pullPolicy: Always
+
+nameOverride: "billing-mcp-server"
+fullnameOverride: "billing-mcp-server"
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+env:
+  - name: PYTHONPATH
+    value: /app
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 512Mi
+
+# Cluster-internal only: agents reach it at billing-mcp-server.default.svc.cluster.local.
+# Every request still needs an end user's Cognito access token (no NetworkPolicy exists under k8s/).
+ingress:
+  enabled: false
+  path: "/billing-mcp-server"
+
+serviceAccount:
+  name: "billing-mcp-server-sa"
+  create: true
+  # No AWS permissions needed: billing is reached with its own read-only credential.
+  irsaConfigKey: "AGENT_ROLE_ARN"
+
+irsaConfigKey: "AGENT_ROLE_ARN"
+
+agentSecret:
+  configKey: "AGENT_LITELLM_SECRET_ARN"
+  extraKeys:
+    # PLACEHOLDER: no Terraform creates BILLING_API_SECRET_ARN in agentic-platform-config yet; the
+    # Secrets Manager secret holding the read-only billing credential must be added first.
+    - secretKey: BILLING_API_TOKEN
+      configKey: BILLING_API_SECRET_ARN
+      property: BILLING_API_TOKEN
+
+# AWS_DEFAULT_REGION, COGNITO_USER_POOL_ID and COGNITO_USER_CLIENT_ID come from agentic-platform-config.
+configDefaults:
+  # PLACEHOLDER: the internal billing API's URL is not known. Left empty, the server refuses to start.
+  BILLING_API_BASE_URL: ""
+
+additionalConfigMaps: []
+
+mcp:
+  protocol: "http"
+  healthCheck:
+    enabled: true
+    path: "/health"
+    initialDelaySeconds: 30
+    periodSeconds: 10
