@@ -165,6 +165,7 @@ class TestFailures:
     @pytest.mark.parametrize("body", [
         b"\xff\xfe\x00\xd8",  # not decodable text
         b"[" * 100_000 + b"]" * 100_000,  # nested deeper than the JSON parser recurses
+        b'{"customer_id": "c", "invoice_id": "i", "n": ' + b"1" * 5_000 + b"}",  # past int's digit limit
     ])
     @pytest.mark.asyncio
     async def test_undecodable_or_too_deep_body_is_a_bad_response(self, client, billing_api, body):

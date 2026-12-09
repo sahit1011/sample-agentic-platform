@@ -182,7 +182,8 @@ class TestToolAssembly:
 
         assert names == ["get_invoice", "get_invoice"]
 
-    def test_no_billing_tool_without_a_signed_in_user(self, monkeypatch, billing_mcp_url, signed_in, token_minter):
+    def test_no_billing_tool_when_the_request_carries_no_token(self, monkeypatch, billing_mcp_url, signed_in,
+                                                               token_minter):
         monkeypatch.setenv("BILLING_MCP_URL", billing_mcp_url)
         agent = StrandsJiraAgent()
         signed_in(token_minter.mint(sub=CUSTOMER_A))

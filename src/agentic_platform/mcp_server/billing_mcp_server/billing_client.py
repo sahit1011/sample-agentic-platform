@@ -103,8 +103,10 @@ class BillingClient:
 
         try:
             raw = json.loads(body)
-        # Not JSON, not text (json.loads decodes bytes itself), or nested deeper than the parser allows.
-        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
+        # ValueError covers JSONDecodeError (not JSON), UnicodeDecodeError (not text: json.loads
+        # decodes bytes itself) and an integer longer than Python's int-parsing digit limit.
+        # RecursionError: nested deeper than the parser allows.
+        except (ValueError, RecursionError) as e:
             raise BillingError(BILLING_BAD_RESPONSE) from e
         if not isinstance(raw, dict):
             raise BillingError(BILLING_BAD_RESPONSE)
