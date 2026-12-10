@@ -33,7 +33,7 @@ help:
 	@echo ""
 	@echo "Available:"
 	@echo "  Agents:   agentic_chat, agentic_rag, jira_agent, langgraph_chat, strands_glue_athena"
-	@echo "  MCP:      bedrock_kb_mcp_server"
+	@echo "  MCP:      bedrock_kb_mcp_server, billing_mcp_server"
 	@echo "  Services: memory_gateway, retrieval_gateway"
 	@echo ""
 	@echo "Other:"

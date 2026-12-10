@@ -58,6 +58,12 @@ irsaConfigKey: "AGENT_ROLE_ARN"
 agentSecret:
   arn: ""
   configKey: "AGENT_LITELLM_SECRET_ARN"
+  # More keys for the same Kubernetes secret, each read from the Secrets Manager secret whose ARN
+  # is at configKey in agentic-platform-config. Example:
+  # - secretKey: BILLING_API_TOKEN
+  #   configKey: BILLING_API_SECRET_ARN
+  #   property: BILLING_API_TOKEN
+  extraKeys: []
 
 # Additional ConfigMaps to load (optional)
 # List of ConfigMap names to include in envFrom

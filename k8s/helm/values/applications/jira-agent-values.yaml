@@ -56,3 +56,7 @@ configDefaults:
   LITELLM_API_ENDPOINT: "http://litellm.default.svc.cluster.local:80"
   RETRIEVAL_GATEWAY_ENDPOINT: "http://retrieval-gateway.default.svc.cluster.local:80/api/retrieval-gateway"
   MEMORY_GATEWAY_ENDPOINT: "http://memory-gateway.default.svc.cluster.local:80/api/memory-gateway"
+  # Set once billing-mcp-server is deployed and ready (its billing API URL and secret are still
+  # PLACEHOLDERs): while it is set, a billing server that cannot be reached fails every signed-in
+  # request, not only billing questions. Its Service (port 80), FastMCP's default path, no ingress:
+  # BILLING_MCP_URL: "http://billing-mcp-server.default.svc.cluster.local:80/mcp"

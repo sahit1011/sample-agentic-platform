@@ -2,13 +2,18 @@
 
 import logging
 import os
-from typing import AsyncGenerator
+from contextlib import ExitStack, asynccontextmanager
+from typing import AsyncGenerator, Optional
 
+import httpx
 from mcp import stdio_client, StdioServerParameters
+from mcp.client.streamable_http import streamable_http_client
 from strands import Agent
 from strands.models import BedrockModel
 from strands.tools.mcp import MCPClient
+from strands.types.exceptions import MCPClientInitializationError
 
+from agentic_platform.core.context.request_context import get_auth_context, get_auth_token
 from agentic_platform.core.models.api_models import AgenticRequest, AgenticResponse
 from agentic_platform.core.models.memory_models import Message, TextContent
 from agentic_platform.core.models.streaming_models import StreamEvent
@@ -17,6 +22,24 @@ from agentic_platform.core.models.model_config import SONNET_MODEL_ID
 from agentic_platform.agent.jira_agent.jira_prompt import JiraPrompt
 
 logger = logging.getLogger(__name__)
+
+# The mcp SDK's default connect/write timeout for MCP HTTP calls (MCP_DEFAULT_TIMEOUT,
+# mcp/shared/_httpx_utils.py), used here for reads too (the SDK reads SSE for up to 300 s; this
+# server answers each call in one response). It sits above the billing server's 7 s deadline.
+BILLING_MCP_TIMEOUT_S = 30.0
+
+
+@asynccontextmanager
+async def billing_mcp_transport(url: str, token: str):
+    """Streamable-HTTP transport to the billing MCP server, authenticated as the end user."""
+    async with httpx.AsyncClient(
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=BILLING_MCP_TIMEOUT_S,
+        # A redirect must not carry the user's token anywhere else.
+        follow_redirects=False,
+    ) as http_client:
+        async with streamable_http_client(url, http_client=http_client) as streams:
+            yield streams
 
 
 class StrandsJiraAgent:
@@ -46,13 +69,49 @@ class StrandsJiraAgent:
             )
         ))
 
+        # Optional: without it the agent runs with the knowledge base tools only.
+        self.billing_mcp_url = os.getenv("BILLING_MCP_URL")
+        if not self.billing_mcp_url:
+            logger.info("BILLING_MCP_URL not set; billing tools are not offered")
+
+    def _billing_mcp_client(self) -> Optional[MCPClient]:
+        """An MCP client for the billing server bound to this request's user, or None.
+
+        Built per request and never stored on the agent: the agent is shared by every request
+        (jira_controller), so a stored client would keep the first user's token. Without a signed-in
+        user there is no customer to scope invoices to, so the tool is not offered; that includes
+        service (M2M) callers, whose token the billing server refuses.
+        """
+        token = get_auth_token()
+        auth = get_auth_context()
+        if not self.billing_mcp_url or not token or auth is None or auth.type != "user":
+            return None
+        url = self.billing_mcp_url
+        return MCPClient(lambda: billing_mcp_transport(url, token))
+
+    def _enter_tool_clients(self, stack: ExitStack) -> list:
+        """Start this request's MCP clients on stack and return their tools."""
+        stack.enter_context(self.mcp_client)
+        tools = self.mcp_client.list_tools_sync()
+        billing_client = self._billing_mcp_client()
+        if billing_client is None:
+            return tools
+        try:
+            stack.enter_context(billing_client)
+        except MCPClientInitializationError:
+            # Billing is an extra for this agent: a billing server that is down or refuses the token
+            # must not fail the Jira request. The client is built again on the next request.
+            logger.warning("billing MCP server unavailable; continuing without billing tools", exc_info=True)
+            return tools
+        return [*tools, *billing_client.list_tools_sync()]
+
     def invoke(self, request: AgenticRequest) -> AgenticResponse:
         """Invoke the Strands Jira agent synchronously."""
 
         text_content = request.message.get_text_content()
         
-        with self.mcp_client:
-            tools = self.mcp_client.list_tools_sync()
+        with ExitStack() as stack:
+            tools = self._enter_tool_clients(stack)
             agent = Agent(
                 model=self.model,
                 system_prompt=self.prompt.system_prompt,
@@ -77,8 +136,8 @@ class StrandsJiraAgent:
         text_content = request.message.get_text_content()
 
         try:
-            with self.mcp_client:
-                tools = self.mcp_client.list_tools_sync()
+            with ExitStack() as stack:
+                tools = self._enter_tool_clients(stack)
                 agent = Agent(
                     model=self.model,
                     system_prompt=self.prompt.system_prompt,
