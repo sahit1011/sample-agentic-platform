@@ -8,6 +8,7 @@ from typing import AsyncGenerator, Optional
 import httpx
 from mcp import stdio_client, StdioServerParameters
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import McpError
 from strands import Agent
 from strands.models import BedrockModel
 from strands.tools.mcp import MCPClient
@@ -98,12 +99,14 @@ class StrandsJiraAgent:
             return tools
         try:
             stack.enter_context(billing_client)
-        except MCPClientInitializationError:
-            # Billing is an extra for this agent: a billing server that is down or refuses the token
-            # must not fail the Jira request. The client is built again on the next request.
+            billing_tools = billing_client.list_tools_sync()
+        except (MCPClientInitializationError, McpError):
+            # Billing is an extra for this agent: a billing server that is down, refuses the token or
+            # fails to list its tools must not fail the Jira request. The client is built again on the
+            # next request.
             logger.warning("billing MCP server unavailable; continuing without billing tools", exc_info=True)
             return tools
-        return [*tools, *billing_client.list_tools_sync()]
+        return [*tools, *billing_tools]
 
     def invoke(self, request: AgenticRequest) -> AgenticResponse:
         """Invoke the Strands Jira agent synchronously."""

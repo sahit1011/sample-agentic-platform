@@ -13,6 +13,7 @@ import httpx
 import pytest
 import uvicorn
 from cryptography.hazmat.primitives.asymmetric import rsa
+from mcp.server.fastmcp import FastMCP
 from sse_starlette.sse import AppStatus
 from strands.types.exceptions import MCPClientInitializationError
 
@@ -200,6 +201,22 @@ class TestToolAssembly:
 UNREACHABLE_BILLING_MCP_URL = "http://127.0.0.1:1/mcp"
 
 
+class ToolListingFails(FastMCP):
+    """An MCP server that accepts the session and then answers tools/list with an error."""
+
+    async def list_tools(self):
+        raise RuntimeError("tool listing is broken")
+
+
+@pytest.fixture
+def listing_fails_mcp_url():
+    # JSON responses, not SSE: sse_starlette's exit event is a global bound to the event loop that
+    # first streams, so a second SSE server in the same test (beside billing_mcp_url) would hang.
+    server = ToolListingFails("billing", stateless_http=True, json_response=True)
+    with serve_in_thread(server.streamable_http_app()) as base:
+        yield f"{base}/mcp"
+
+
 class TestBillingServerIsOptional:
     """Billing is one more tool server for the agent: when it cannot be reached, a request still
     gets the knowledge base tools, and the next request tries billing again."""
@@ -217,6 +234,17 @@ class TestBillingServerIsOptional:
                                                                  token_minter):
         agent = self._agent_with_kb_stand_in(monkeypatch, billing_mcp_url, signed_in, token_minter)
         agent.billing_mcp_url = UNREACHABLE_BILLING_MCP_URL
+
+        with ExitStack() as stack:
+            names = [tool.tool_name for tool in agent._enter_tool_clients(stack)]
+
+        assert names == ["get_invoice"]
+
+    def test_billing_server_that_fails_tool_listing_leaves_the_existing_tools(self, monkeypatch, billing_mcp_url,
+                                                                             signed_in, token_minter,
+                                                                             listing_fails_mcp_url):
+        agent = self._agent_with_kb_stand_in(monkeypatch, billing_mcp_url, signed_in, token_minter)
+        agent.billing_mcp_url = listing_fails_mcp_url
 
         with ExitStack() as stack:
             names = [tool.tool_name for tool in agent._enter_tool_clients(stack)]
